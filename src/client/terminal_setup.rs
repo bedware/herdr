@@ -130,7 +130,8 @@ pub(super) fn setup_terminal_with_capabilities(
 }
 
 pub(super) fn should_enable_host_color_scheme_reports(enable_client_protocols: bool) -> bool {
-    enable_client_protocols && !cfg!(windows)
+    // ConPTY passes DEC mode 2031 and its reports through to the host terminal.
+    enable_client_protocols
 }
 
 /// Guard that restores the terminal when dropped.

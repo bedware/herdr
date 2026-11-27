@@ -28,6 +28,8 @@ pub(super) fn raw_console_reader_loop(
         // Native records distinguish physical Escape from scan-code-zero host replies.
         pump.framer
             .host_default_color_query_sent(std::time::Duration::from_secs(1));
+        // Each mode 2031 report is answered with a fresh theme query.
+        pump.framer.enable_host_color_scheme_change_tracking();
         super::super::query_host_terminal_theme();
     }
     let mut handoff = WindowsInputHandoff::default();
@@ -1599,6 +1601,65 @@ fn windows_input_trace_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn host_color_scheme_report_reaches_shell_and_arms_theme_replies() {
+        use crate::protocol::{
+            ClientHostAppearance, ClientHostColor, ClientHostDefaultColorKind,
+            ClientHostThemeUpdate, ClientMessage,
+        };
+
+        let mut translator = WindowsInputTranslator::default();
+        translator
+            .pump
+            .framer
+            .enable_host_color_scheme_change_tracking();
+        let mut report = "\x1b[?997;2n"
+            .chars()
+            .map(key_char)
+            .flat_map(|record| translator.translate(record))
+            .collect::<Vec<_>>();
+        report.extend(translator.idle());
+        assert_eq!(
+            report,
+            vec![crate::protocol::ClientInputEvent::HostColorScheme(
+                ClientHostAppearance::Light
+            )]
+        );
+
+        let mut shell = crate::client::shell::ClientShellState::new(
+            crate::client::shell::ClientShellConfig::from_config(&crate::config::Config::default()),
+        );
+        let outcome = shell.handle_client_events(&report);
+        assert!(outcome.query_host_theme);
+
+        // The theme query answering the report may split its replies across
+        // idle polls; the report re-armed the reply window, so the scan-code-zero
+        // Escape is held instead of reaching the pane as a key.
+        assert!(translator.translate(key_char('\x1b')).is_empty());
+        for _ in 0..3 {
+            assert!(translator.idle().is_empty());
+        }
+        let events = "]11;rgb:fbfb/f1f1/c7c7\x1b\\"
+            .chars()
+            .map(key_char)
+            .flat_map(|record| translator.translate(record))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shell.handle_client_events(&events).requests,
+            vec![ClientMessage::ClientShellHostTheme {
+                update: ClientHostThemeUpdate::DefaultColor {
+                    kind: ClientHostDefaultColorKind::Background,
+                    color: ClientHostColor {
+                        r: 0xfb,
+                        g: 0xf1,
+                        b: 0xc7,
+                    },
+                },
+            }]
+        );
+    }
 
     #[cfg(windows)]
     #[test]

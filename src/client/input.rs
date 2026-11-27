@@ -451,8 +451,17 @@ fn windows_client_input_event_from_raw(
                 color: color.into(),
             })
         }
+        crate::raw_input::RawInputEvent::HostColorSchemeChanged(appearance) => Some(
+            crate::protocol::ClientInputEvent::HostColorScheme(match appearance {
+                crate::terminal_theme::HostAppearance::Dark => {
+                    crate::protocol::ClientHostAppearance::Dark
+                }
+                crate::terminal_theme::HostAppearance::Light => {
+                    crate::protocol::ClientHostAppearance::Light
+                }
+            }),
+        ),
         crate::raw_input::RawInputEvent::HostPaletteColors { .. }
-        | crate::raw_input::RawInputEvent::HostColorSchemeChanged(_)
         | crate::raw_input::RawInputEvent::HostCellSizeReport { .. }
         | crate::raw_input::RawInputEvent::Unsupported => None,
     }

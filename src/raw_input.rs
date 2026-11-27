@@ -120,6 +120,12 @@ impl RawInputFramer {
         self.byte_framer.host_default_color_query_sent(escape_grace);
     }
 
+    /// Re-arm the host reply window whenever the host reports a color scheme
+    /// change, because the client answers that report with a theme query.
+    pub(crate) fn enable_host_color_scheme_change_tracking(&mut self) {
+        self.byte_framer.enable_host_color_scheme_change_tracking();
+    }
+
     pub(crate) fn push(&mut self, data: &[u8]) -> Vec<RawInputEvent> {
         events_from_framed_chunks(self.byte_framer.push(data))
     }
@@ -287,6 +293,8 @@ impl RawInputByteFramer {
     /// Hold a lone trailing ESC for one idle flush so an OSC 10/11 reply split
     /// at its ESC introducer stitches back together instead of leaking (#549).
     /// Overlapping queries each add their own replies to the window.
+    /// Windows uses `host_default_color_query_sent` instead.
+    #[cfg_attr(not(any(unix, test)), allow(dead_code))]
     pub(crate) fn host_color_query_sent(&mut self) {
         self.host_color_query_sent_with_replies(HOST_COLOR_QUERY_REPLIES);
     }
@@ -397,7 +405,6 @@ impl RawInputByteFramer {
             .and_then(|at| at.checked_sub(by));
     }
 
-    #[cfg(any(unix, test))]
     pub(crate) fn enable_host_color_scheme_change_tracking(&mut self) {
         self.host_color_scheme_change_tracking = true;
     }
@@ -878,6 +885,11 @@ impl RawInputByteFramer {
             } else if matches!(event, RawInputEvent::HostColorSchemeChanged(_)) {
                 self.host_appearance_reply_awaited = false;
                 if self.host_color_scheme_change_tracking {
+                    // Native console reply fragments can span several idle
+                    // polls, so Windows keeps the deadline-based reply window.
+                    #[cfg(windows)]
+                    self.host_default_color_query_sent(HOST_REPLY_QUIET_WINDOW);
+                    #[cfg(not(windows))]
                     self.host_color_query_sent();
                 }
             }
@@ -3726,7 +3738,16 @@ mod tests {
 
         assert!(framer.push(b"\x1b").is_empty());
         assert!(framer.flush_timeout().is_empty());
+        // Unix holds a reply's Escape for one flush. Windows console replies
+        // can span several idle polls, so it holds until the reply deadline.
+        #[cfg(not(windows))]
         assert_eq!(framer.flush_timeout(), vec![b"\x1b".to_vec()]);
+        #[cfg(windows)]
+        {
+            assert!(framer.flush_timeout().is_empty());
+            framer.host_default_color_query_deadline = Some(Instant::now());
+            assert_eq!(framer.flush_timeout(), vec![b"\x1b".to_vec()]);
+        }
     }
 
     #[test]

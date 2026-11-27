@@ -151,6 +151,8 @@ pub enum ClientInputEvent {
         kind: ClientHostDefaultColorKind,
         color: ClientHostColor,
     },
+    /// DEC mode 2031 color scheme report (`CSI ? 997 ; Ps n`).
+    HostColorScheme(ClientHostAppearance),
 }
 
 /// Pane-domain input after the client has classified and consumed shell actions.
@@ -451,6 +453,12 @@ impl ClientInputEvent {
                     },
                     color: (*color).into(),
                 }
+            }
+            Self::HostColorScheme(appearance) => {
+                crate::raw_input::RawInputEvent::HostColorSchemeChanged(match appearance {
+                    ClientHostAppearance::Dark => crate::terminal_theme::HostAppearance::Dark,
+                    ClientHostAppearance::Light => crate::terminal_theme::HostAppearance::Light,
+                })
             }
         }
     }
