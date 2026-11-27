@@ -1663,6 +1663,83 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn host_palette_replies_reach_shell_as_one_theme_update() {
+        use crate::protocol::{ClientHostColor, ClientHostThemeUpdate, ClientMessage};
+
+        assert!(crate::platform::should_query_host_terminal_palette());
+        let mut translator = WindowsInputTranslator::default();
+        translator
+            .pump
+            .framer
+            .host_default_color_query_sent(std::time::Duration::from_secs(1));
+        let mut events = Vec::new();
+        for reply in [
+            "\x1b]4;1;rgb:cccc/2424/1d1d\x1b\\",
+            "\x1b]4;9;rgb:fbfb/4949/3434\x07",
+        ] {
+            let mut records = reply.chars().map(key_char);
+            // Split the first reply across idle polls like a slow console read.
+            for record in records.by_ref().take(6) {
+                events.extend(translator.translate(record));
+            }
+            for _ in 0..3 {
+                events.extend(translator.idle());
+            }
+            events.extend(records.flat_map(|record| translator.translate(record)));
+        }
+        events.extend(translator.idle());
+        assert_eq!(
+            events,
+            vec![
+                crate::protocol::ClientInputEvent::HostPaletteColors(vec![(
+                    1,
+                    ClientHostColor {
+                        r: 0xcc,
+                        g: 0x24,
+                        b: 0x1d,
+                    },
+                )]),
+                crate::protocol::ClientInputEvent::HostPaletteColors(vec![(
+                    9,
+                    ClientHostColor {
+                        r: 0xfb,
+                        g: 0x49,
+                        b: 0x34,
+                    },
+                )]),
+            ]
+        );
+
+        let mut shell = crate::client::shell::ClientShellState::new(
+            crate::client::shell::ClientShellConfig::from_config(&crate::config::Config::default()),
+        );
+        assert_eq!(
+            shell.handle_client_events(&events).requests,
+            vec![ClientMessage::ClientShellHostTheme {
+                update: ClientHostThemeUpdate::PaletteColors(vec![
+                    (
+                        1,
+                        ClientHostColor {
+                            r: 0xcc,
+                            g: 0x24,
+                            b: 0x1d,
+                        },
+                    ),
+                    (
+                        9,
+                        ClientHostColor {
+                            r: 0xfb,
+                            g: 0x49,
+                            b: 0x34,
+                        },
+                    ),
+                ]),
+            }]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn host_default_color_replies_reach_shell_without_pane_input() {
         use crate::protocol::{
             ClientHostColor, ClientHostDefaultColorKind, ClientHostThemeUpdate, ClientMessage,

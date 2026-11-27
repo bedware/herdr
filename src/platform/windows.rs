@@ -1116,8 +1116,10 @@ pub(crate) fn should_draw_host_cursor_by_default() -> bool {
     true
 }
 
+/// ConPTY forwards OSC 4 palette queries to the host terminal, so panes can
+/// see the host palette instead of the built-in default.
 pub(crate) fn should_query_host_terminal_palette() -> bool {
-    false
+    true
 }
 
 /// The machine's node name, as shown by tmux's `#h`.

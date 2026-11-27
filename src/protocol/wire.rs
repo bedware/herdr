@@ -153,6 +153,8 @@ pub enum ClientInputEvent {
     },
     /// DEC mode 2031 color scheme report (`CSI ? 997 ; Ps n`).
     HostColorScheme(ClientHostAppearance),
+    /// OSC 4 palette replies.
+    HostPaletteColors(Vec<(u8, ClientHostColor)>),
 }
 
 /// Pane-domain input after the client has classified and consumed shell actions.
@@ -454,6 +456,12 @@ impl ClientInputEvent {
                     color: (*color).into(),
                 }
             }
+            Self::HostPaletteColors(colors) => crate::raw_input::RawInputEvent::HostPaletteColors {
+                colors: colors
+                    .iter()
+                    .map(|(index, color)| (*index, (*color).into()))
+                    .collect(),
+            },
             Self::HostColorScheme(appearance) => {
                 crate::raw_input::RawInputEvent::HostColorSchemeChanged(match appearance {
                     ClientHostAppearance::Dark => crate::terminal_theme::HostAppearance::Dark,

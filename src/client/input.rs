@@ -461,8 +461,15 @@ fn windows_client_input_event_from_raw(
                 }
             }),
         ),
-        crate::raw_input::RawInputEvent::HostPaletteColors { .. }
-        | crate::raw_input::RawInputEvent::HostCellSizeReport { .. }
+        crate::raw_input::RawInputEvent::HostPaletteColors { colors } => {
+            Some(crate::protocol::ClientInputEvent::HostPaletteColors(
+                colors
+                    .into_iter()
+                    .map(|(index, color)| (index, color.into()))
+                    .collect(),
+            ))
+        }
+        crate::raw_input::RawInputEvent::HostCellSizeReport { .. }
         | crate::raw_input::RawInputEvent::Unsupported => None,
     }
 }

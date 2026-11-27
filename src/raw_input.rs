@@ -301,7 +301,12 @@ impl RawInputByteFramer {
 
     #[cfg(windows)]
     pub(crate) fn host_default_color_query_sent(&mut self, reply_window: Duration) {
-        self.host_color_query_sent_with_replies(2);
+        let replies = if crate::platform::should_query_host_terminal_palette() {
+            HOST_COLOR_QUERY_REPLIES
+        } else {
+            2
+        };
+        self.host_color_query_sent_with_replies(replies);
         self.host_default_color_query_issued = true;
         self.host_default_color_query_deadline = Some(Instant::now() + reply_window);
     }
@@ -1159,9 +1164,13 @@ fn is_incomplete_host_default_color_prefix(buffer: &[u8]) -> bool {
                 family: ControlStringFamily::Osc
             })
         )
-        && [b"\x1b]10;".as_slice(), b"\x1b]11;".as_slice()]
-            .iter()
-            .any(|prefix| prefix.starts_with(buffer) || buffer.starts_with(prefix))
+        && [
+            b"\x1b]10;".as_slice(),
+            b"\x1b]11;".as_slice(),
+            b"\x1b]4;".as_slice(),
+        ]
+        .iter()
+        .any(|prefix| prefix.starts_with(buffer) || buffer.starts_with(prefix))
 }
 
 fn starts_with_incomplete_host_color_scheme_report(buffer: &[u8]) -> bool {
