@@ -1271,3 +1271,47 @@ fn pane_patch_after_deferred_theme_repaint_recomposes_chrome() {
         ClientPaneSurfacePatchOutcome::Applied(Some(_))
     ));
 }
+
+#[test]
+fn system_theme_follows_reported_host_colors() {
+    let mut config = Config::default();
+    config.theme.name = Some("system".to_string());
+    config.theme.auto_switch = false;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    assert_eq!(state.config.palette, crate::app::state::Palette::terminal());
+
+    let color = |r, g, b| crate::terminal_theme::RgbColor { r, g, b };
+    let outcome = state.handle_raw_events(vec![
+        RawInputEvent::HostPaletteColors {
+            colors: vec![(12, color(0x83, 0xa5, 0x98))],
+        },
+        RawInputEvent::HostDefaultColor {
+            kind: crate::terminal_theme::DefaultColorKind::Foreground,
+            color: color(0xeb, 0xdb, 0xb2),
+        },
+        RawInputEvent::HostDefaultColor {
+            kind: crate::terminal_theme::DefaultColorKind::Background,
+            color: color(0x28, 0x28, 0x28),
+        },
+    ]);
+    assert!(outcome.repaint);
+    assert_eq!(
+        state.config.palette.panel_bg,
+        ratatui::style::Color::Rgb(0x28, 0x28, 0x28)
+    );
+    assert_eq!(
+        state.config.palette.accent,
+        ratatui::style::Color::Rgb(0x83, 0xa5, 0x98)
+    );
+
+    // A host theme switch reports new colors; the palette follows them.
+    let outcome = state.handle_raw_events(vec![RawInputEvent::HostDefaultColor {
+        kind: crate::terminal_theme::DefaultColorKind::Background,
+        color: color(0xfb, 0xf1, 0xc7),
+    }]);
+    assert!(outcome.repaint);
+    assert_eq!(
+        state.config.palette.panel_bg,
+        ratatui::style::Color::Rgb(0xfb, 0xf1, 0xc7)
+    );
+}

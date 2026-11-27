@@ -5,6 +5,7 @@ pub const THEME_NAMES: &[&str] = &[
     "catppuccin",
     "catppuccin-latte",
     "terminal",
+    "system",
     "tokyo-night",
     "tokyo-night-day",
     "dracula",
@@ -27,6 +28,7 @@ pub(crate) fn canonical_theme_name(name: &str) -> Option<&'static str> {
         "catppuccin" | "catppuccin-mocha" => Some("catppuccin"),
         "catppuccin-latte" | "latte" | "light" => Some("catppuccin-latte"),
         "terminal" => Some("terminal"),
+        "system" => Some("system"),
         "tokyo-night" | "tokyonight" => Some("tokyo-night"),
         "tokyo-night-day" | "tokyo-day" | "tokyonight-day" => Some("tokyo-night-day"),
         "dracula" => Some("dracula"),
@@ -50,7 +52,7 @@ pub(crate) fn canonical_theme_name(name: &str) -> Option<&'static str> {
 ///
 /// ```toml
 /// [theme]
-/// name = "tokyo-night"  # built-in: catppuccin, terminal, dracula, nord, etc.
+/// name = "tokyo-night"  # built-in: catppuccin, terminal, system, dracula, nord, etc.
 ///
 /// [theme.custom]        # override individual tokens on top of the base
 /// accent = "#f5c2e7"

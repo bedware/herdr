@@ -308,10 +308,18 @@ fn resolve_palette_for_theme_name(
         state::Palette::from_name(fallback_name).unwrap_or_else(state::Palette::catppuccin)
     });
 
-    if crate::config::canonical_theme_name(name) == Some("terminal") {
-        if let Some(host) = host {
-            palette = state::Palette::terminal_for_host(host);
+    match crate::config::canonical_theme_name(name) {
+        Some("terminal") => {
+            if let Some(host) = host {
+                palette = state::Palette::terminal_for_host(host);
+            }
         }
+        Some("system") => {
+            if let Some(host) = host {
+                palette = state::Palette::system(host);
+            }
+        }
+        _ => {}
     }
     if let Some(custom) = &runtime.custom {
         palette = palette.with_overrides(custom);

@@ -75,6 +75,28 @@ pub struct Palette {
     pub peach: Color,
 }
 
+fn rgb(color: crate::terminal_theme::RgbColor) -> Color {
+    Color::Rgb(color.r, color.g, color.b)
+}
+
+/// Linear blend from `from` toward `to`; `amount` is the share of `to`.
+fn mix_rgb(
+    from: crate::terminal_theme::RgbColor,
+    to: crate::terminal_theme::RgbColor,
+    amount: f64,
+) -> crate::terminal_theme::RgbColor {
+    let channel = |a: u8, b: u8| {
+        (f64::from(a) + (f64::from(b) - f64::from(a)) * amount)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    crate::terminal_theme::RgbColor {
+        r: channel(from.r, to.r),
+        g: channel(from.g, to.g),
+        b: channel(from.b, to.b),
+    }
+}
+
 impl Palette {
     pub(crate) fn accent_foreground(&self) -> Color {
         self.accent_fg.unwrap_or(match self.panel_bg {
@@ -627,12 +649,84 @@ impl Palette {
         }
     }
 
+    /// Palette derived from the host terminal's own colors: default
+    /// foreground/background (OSC 10/11) and the 16 ANSI colors (OSC 4).
+    ///
+    /// Surfaces and dim text are blends from the background toward the
+    /// foreground, and accents use the ANSI hues (bright variants on dark
+    /// backgrounds, normal variants on light ones). Until the host has
+    /// reported its default colors this is the `terminal` palette.
+    pub fn system(host: &TerminalTheme) -> Self {
+        let (Some(bg), Some(fg)) = (host.background, host.foreground) else {
+            return Self::terminal();
+        };
+        let dark = bg.inferred_appearance() == HostAppearance::Dark;
+        let mix = |amount: f64| rgb(mix_rgb(bg, fg, amount));
+        let ansi = |index: usize, fallback: Color| {
+            let index = if dark { index + 8 } else { index };
+            host.palette[index]
+                .or(host.palette[index & 7])
+                .map(rgb)
+                .unwrap_or(fallback)
+        };
+        let red = ansi(1, Color::LightRed);
+        let yellow = ansi(3, Color::Yellow);
+        let blue = ansi(4, Color::Blue);
+        let peach = match (red, yellow) {
+            (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => rgb(mix_rgb(
+                crate::terminal_theme::RgbColor {
+                    r: r1,
+                    g: g1,
+                    b: b1,
+                },
+                crate::terminal_theme::RgbColor {
+                    r: r2,
+                    g: g2,
+                    b: b2,
+                },
+                0.5,
+            )),
+            _ => yellow,
+        };
+        let selection_bg = match blue {
+            Color::Rgb(r, g, b) => rgb(mix_rgb(
+                bg,
+                crate::terminal_theme::RgbColor { r, g, b },
+                0.25,
+            )),
+            _ => mix(0.2),
+        };
+        Self {
+            accent_fg: None,
+            accent: blue,
+            panel_bg: rgb(bg),
+            sidebar_bg: Color::Reset,
+            active_row_bg: mix(0.1),
+            selection_bg,
+            surface0: mix(0.12),
+            surface1: mix(0.2),
+            surface_dim: mix(0.06),
+            overlay0: mix(0.5),
+            overlay1: mix(0.62),
+            text: rgb(fg),
+            subtext0: mix(0.82),
+            mauve: ansi(5, Color::Magenta),
+            green: ansi(2, Color::Green),
+            yellow,
+            red,
+            blue,
+            teal: ansi(6, Color::Cyan),
+            peach,
+        }
+    }
+
     /// Resolve a theme by name. Returns None for unknown names.
     pub fn from_name(name: &str) -> Option<Self> {
         match crate::config::canonical_theme_name(name)? {
             "catppuccin" => Some(Self::catppuccin()),
             "catppuccin-latte" => Some(Self::catppuccin_latte()),
             "terminal" => Some(Self::terminal()),
+            "system" => Some(Self::system(&TerminalTheme::default())),
             "tokyo-night" => Some(Self::tokyo_night()),
             "tokyo-night-day" => Some(Self::tokyo_night_day()),
             "dracula" => Some(Self::dracula()),
@@ -1587,7 +1681,7 @@ mod tests {
         for name in crate::config::THEME_NAMES
             .iter()
             .copied()
-            .filter(|name| *name != "terminal")
+            .filter(|name| !matches!(*name, "terminal" | "system"))
         {
             let palette = Palette::from_name(name).unwrap();
             let background_contrast = contrast_ratio(palette.panel_bg, palette.active_row_bg);
@@ -1609,7 +1703,7 @@ mod tests {
         for name in crate::config::THEME_NAMES
             .iter()
             .copied()
-            .filter(|name| *name != "terminal")
+            .filter(|name| !matches!(*name, "terminal" | "system"))
         {
             let palette = Palette::from_name(name).unwrap();
             let background_contrast = contrast_ratio(palette.panel_bg, palette.selection_bg);
@@ -1628,6 +1722,79 @@ mod tests {
                 "selection row shares the active row color for {name}"
             );
         }
+    }
+
+    fn host_theme(background: u32, foreground: u32, ansi: [u32; 16]) -> TerminalTheme {
+        let color = |value: u32| crate::terminal_theme::RgbColor {
+            r: (value >> 16) as u8,
+            g: (value >> 8) as u8,
+            b: value as u8,
+        };
+        let mut theme = TerminalTheme::default()
+            .with_color(
+                crate::terminal_theme::DefaultColorKind::Background,
+                color(background),
+            )
+            .with_color(
+                crate::terminal_theme::DefaultColorKind::Foreground,
+                color(foreground),
+            );
+        for (index, value) in ansi.into_iter().enumerate() {
+            theme = theme.with_palette_color(index as u8, color(value));
+        }
+        theme
+    }
+
+    const GRUVBOX_DARK_ANSI: [u32; 16] = [
+        0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984, 0x928374,
+        0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
+    ];
+    const GRUVBOX_LIGHT_ANSI: [u32; 16] = [
+        0xfbf1c7, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0x7c6f64, 0x928374,
+        0x9d0006, 0x79740e, 0xb57614, 0x076678, 0x8f3f71, 0x427b58, 0x3c3836,
+    ];
+
+    #[test]
+    fn system_theme_derives_ui_from_host_colors() {
+        let dark = Palette::system(&host_theme(0x282828, 0xebdbb2, GRUVBOX_DARK_ANSI));
+        assert_eq!(dark.panel_bg, Color::Rgb(0x28, 0x28, 0x28));
+        assert_eq!(dark.text, Color::Rgb(0xeb, 0xdb, 0xb2));
+        assert_eq!(dark.sidebar_bg, Color::Reset);
+        // Dark backgrounds use the bright ANSI hues.
+        assert_eq!(dark.accent, Color::Rgb(0x83, 0xa5, 0x98));
+        assert_eq!(dark.red, Color::Rgb(0xfb, 0x49, 0x34));
+        assert_eq!(dark.green, Color::Rgb(0xb8, 0xbb, 0x26));
+
+        let light = Palette::system(&host_theme(0xfbf1c7, 0x3c3836, GRUVBOX_LIGHT_ANSI));
+        assert_eq!(light.panel_bg, Color::Rgb(0xfb, 0xf1, 0xc7));
+        // Light backgrounds use the normal ANSI hues, which are darker there.
+        assert_eq!(light.accent, Color::Rgb(0x45, 0x85, 0x88));
+        assert_eq!(light.red, Color::Rgb(0xcc, 0x24, 0x1d));
+
+        for palette in [dark, light] {
+            for row in [palette.active_row_bg, palette.selection_bg] {
+                assert!(contrast_ratio(palette.panel_bg, row) >= 1.05);
+                assert!(contrast_ratio(palette.text, row) >= 3.0);
+            }
+            assert_ne!(palette.selection_bg, palette.active_row_bg);
+            assert!(contrast_ratio(palette.panel_bg, palette.overlay0) >= 2.0);
+        }
+    }
+
+    #[test]
+    fn system_theme_falls_back_until_host_colors_arrive() {
+        assert_eq!(
+            Palette::system(&TerminalTheme::default()),
+            Palette::terminal()
+        );
+        // Missing palette entries keep named ANSI colors.
+        let mut host = host_theme(0x000000, 0xffffff, [0; 16]);
+        host.palette = [None; 256];
+        let partial = Palette::system(
+            &host.with_palette_color(12, crate::terminal_theme::RgbColor { r: 1, g: 2, b: 3 }),
+        );
+        assert_eq!(partial.accent, Color::Rgb(1, 2, 3));
+        assert_eq!(partial.green, Color::Green);
     }
 
     #[test]
