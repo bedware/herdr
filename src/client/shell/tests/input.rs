@@ -1216,3 +1216,58 @@ fn committed_text_still_reaches_a_report_all_pane_as_text() {
     let after = state.handle_input_bytes("\u{3042}".as_bytes());
     assert_eq!(pane_text_commits(&after).concat(), "\u{3042}");
 }
+
+#[test]
+fn pane_patch_after_deferred_theme_repaint_recomposes_chrome() {
+    use super::super::surface_patch::ClientPaneSurfacePatchOutcome;
+
+    fn next_patch(state: &ClientShellState, symbol: &str) -> crate::protocol::PaneSurfacePatch {
+        let current = state.pane_surface.clone().expect("pane surface");
+        let mut cell = current.frame.cells[0].clone();
+        cell.symbol = symbol.into();
+        crate::protocol::PaneSurfacePatch {
+            boot_id: current.boot_id,
+            projection_revision: current.projection_revision,
+            base_surface_revision: current.surface_revision,
+            surface_revision: current.surface_revision + 1,
+            panes: current.panes,
+            rows: vec![crate::protocol::PaneSurfacePatchRow {
+                x: 0,
+                y: 0,
+                cells: vec![cell],
+            }],
+            cursor: current.frame.cursor,
+        }
+    }
+
+    let mut config = ClientShellConfig::from_config(&Config::default());
+    config.theme_runtime.auto_switch = true;
+    let mut state = ClientShellState::new(config);
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.compose(106, 20).expect("composed frame");
+    assert!(matches!(
+        state.apply_pane_surface_patch(next_patch(&state, "a")),
+        ClientPaneSurfacePatchOutcome::Applied(Some(_))
+    ));
+
+    // The theme switch repaint lands while a surface is still on its way.
+    state.pending_pane_surface = state.pane_surface.clone();
+    let switch = state.handle_raw_events(vec![RawInputEvent::HostColorSchemeChanged(
+        crate::terminal_theme::HostAppearance::Light,
+    )]);
+    assert!(switch.repaint);
+    assert!(state.compose(106, 20).is_none());
+    state.pending_pane_surface = None;
+
+    // Blitting pane rows onto the old frame would keep the old sidebar colors.
+    assert!(matches!(
+        state.apply_pane_surface_patch(next_patch(&state, "b")),
+        ClientPaneSurfacePatchOutcome::Applied(None)
+    ));
+    state.compose(106, 20).expect("recomposed frame");
+    assert!(matches!(
+        state.apply_pane_surface_patch(next_patch(&state, "c")),
+        ClientPaneSurfacePatchOutcome::Applied(Some(_))
+    ));
+}

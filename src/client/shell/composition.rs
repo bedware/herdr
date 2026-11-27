@@ -152,6 +152,19 @@ impl ClientShellState {
         cols: u16,
         rows: u16,
     ) -> Option<crate::client::frame_output::ComposedFrame> {
+        let frame = self.compose_frame(cols, rows);
+        // Until a frame is composed, the chrome on screen may predate state
+        // that already changed (a theme switch), so pane patches must not be
+        // blitted onto it.
+        self.chrome_compose_pending = frame.is_none();
+        frame
+    }
+
+    fn compose_frame(
+        &mut self,
+        cols: u16,
+        rows: u16,
+    ) -> Option<crate::client::frame_output::ComposedFrame> {
         self.last_composed_at = Some(std::time::Instant::now());
         self.selection_repaint_deadline = None;
         if self.last_composed_size != Some((cols, rows)) && self.mode == ClientShellMode::Navigate {

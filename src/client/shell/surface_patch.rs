@@ -58,7 +58,9 @@ fn fast_path_blocker(
     state: &ClientShellState,
     patch: &crate::protocol::PaneSurfacePatch,
 ) -> Option<&'static str> {
-    if state.mode != ClientShellMode::Terminal {
+    if state.chrome_compose_pending {
+        Some("client_surface_patch.fallback.chrome_compose_pending")
+    } else if state.mode != ClientShellMode::Terminal {
         Some("client_surface_patch.fallback.mode")
     } else if state.overlay.is_some() {
         Some("client_surface_patch.fallback.overlay")

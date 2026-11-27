@@ -99,12 +99,16 @@ impl TerminalTheme {
 pub fn host_terminal_theme_query_sequence(include_palette: bool) -> String {
     use std::fmt::Write as _;
 
-    let mut sequence = String::from(HOST_COLOR_QUERY_SEQUENCE);
+    // The palette goes first: a background reply can change the inferred host
+    // appearance, which notifies panes, and their follow-up palette queries
+    // must already see the refreshed palette.
+    let mut sequence = String::new();
     if include_palette {
         for index in 0..=u8::MAX {
             let _ = write!(sequence, "\x1b]4;{index};?\x1b\\");
         }
     }
+    sequence.push_str(HOST_COLOR_QUERY_SEQUENCE);
     sequence
 }
 
@@ -238,9 +242,9 @@ mod tests {
         );
 
         let query = host_terminal_theme_query_sequence(true);
-        assert!(query.starts_with(HOST_COLOR_QUERY_SEQUENCE));
-        assert!(query.contains("\x1b]4;0;?\x1b\\"));
-        assert!(query.ends_with("\x1b]4;255;?\x1b\\"));
+        assert!(query.starts_with("\x1b]4;0;?\x1b\\"));
+        assert!(query.contains("\x1b]4;255;?\x1b\\\x1b]10;?"));
+        assert!(query.ends_with(HOST_COLOR_QUERY_SEQUENCE));
         assert_eq!(query.matches("\x1b]4;").count(), 256);
 
         assert_eq!(
