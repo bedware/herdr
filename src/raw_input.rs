@@ -122,6 +122,7 @@ impl RawInputFramer {
 
     /// Re-arm the host reply window whenever the host reports a color scheme
     /// change, because the client answers that report with a theme query.
+    #[cfg(windows)]
     pub(crate) fn enable_host_color_scheme_change_tracking(&mut self) {
         self.byte_framer.enable_host_color_scheme_change_tracking();
     }
