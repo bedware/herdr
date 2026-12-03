@@ -337,17 +337,18 @@ impl ClientState {
             crate::render_prof::event("client_surface_patch.fallback.repaint");
             return Ok(false);
         }
-        let rows = if self.draw_host_cursor {
-            let Some(rows) = self
-                .blit_encoder
-                .patch_rows_with_drawn_cursor(&patch.rows, patch.cursor.as_ref())
-            else {
+        let (rows, drawn_cursor) = if self.draw_host_cursor {
+            let Some(drawn) = self.blit_encoder.patch_rows_with_drawn_cursor_in_color(
+                &patch.rows,
+                patch.cursor.as_ref(),
+                self.host_cursor_color,
+            ) else {
                 crate::render_prof::event("client_surface_patch.fallback.drawn_cursor");
                 return Ok(false);
             };
-            rows
+            drawn
         } else {
-            patch.rows
+            (patch.rows, None)
         };
         let encode_started = crate::render_prof::timer();
         let Some(encoded) =
@@ -366,6 +367,9 @@ impl ClientState {
         }
         crate::render_prof::duration_since("client_surface_patch.write", write_started);
         let committed = self.blit_encoder.commit_patch(&rows, patch.cursor, encoded);
+        if committed {
+            self.blit_encoder.set_drawn_cursor(drawn_cursor);
+        }
         crate::render_prof::event(if committed {
             "client_surface_patch.success"
         } else {
@@ -574,10 +578,10 @@ impl ClientState {
         if self.shell_mouse_capture_preference {
             frame_data.hyperlinks.clear();
         }
-        let frame_data = if self.draw_host_cursor {
-            render_ansi::frame_with_drawn_cursor(frame_data)
+        let (frame_data, drawn_cursor) = if self.draw_host_cursor {
+            render_ansi::frame_with_drawn_cursor_in_color(frame_data, self.host_cursor_color)
         } else {
-            frame_data
+            (frame_data, None)
         };
         let encoded = if self.draw_host_cursor {
             self.blit_encoder
@@ -591,6 +595,7 @@ impl ClientState {
             return false;
         }
         self.blit_encoder.commit(frame_data, encoded);
+        self.blit_encoder.set_drawn_cursor(drawn_cursor);
         self.repaint_pending = false;
         true
     }

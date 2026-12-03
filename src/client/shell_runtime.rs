@@ -144,21 +144,25 @@ pub(super) fn clear_endpoint_host_effects(
     state.pane_keyboard_report_all = false;
     let _ = sync_client_shell_keyboard_report_all(state);
     let _ = crate::terminal_effects::write_window_title(&mut std::io::stdout(), None);
-    set_host_cursor_color(state, None);
+    if set_host_cursor_color(state, None) && state.draw_host_cursor {
+        state.request_repaint();
+    }
 }
 
-/// Applies the focused pane's OSC 12 cursor color to the host cursor, which
-/// the host draws itself, so apps that color their cursor look the same in a
-/// pane as in the bare terminal.
+/// Applies the focused pane's OSC 12 cursor color to the host cursor, and to
+/// the cursor the client draws as cell content where it does (Windows), so
+/// apps that color their cursor look the same in a pane as in the bare
+/// terminal. Returns whether the color changed.
 pub(super) fn set_host_cursor_color(
     state: &mut ClientState,
     color: Option<crate::terminal_theme::RgbColor>,
-) {
+) -> bool {
     if state.host_cursor_color == color {
-        return;
+        return false;
     }
     state.host_cursor_color = color;
     let _ = crate::terminal_effects::write_cursor_color(&mut std::io::stdout(), color);
+    true
 }
 
 pub(super) fn apply_client_shell_input_source_changes(

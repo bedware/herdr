@@ -62,7 +62,11 @@ pub(crate) struct BlitEncoder {
     last_visible_cursor: Option<(u16, u16)>,
     last_cursor_shape: u8,
     suppress_visible_cursor: bool,
+    /// Cell under the drawn cursor in `last_frame`, when the client draws it.
+    drawn_cursor: Option<DrawnCursorCell>,
 }
+
+type RgbColor = crate::terminal_theme::RgbColor;
 
 impl BlitEncoder {
     pub(crate) fn new() -> Self {
@@ -186,11 +190,24 @@ impl BlitEncoder {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn patch_rows_with_drawn_cursor(
         &self,
         rows: &[PaneSurfacePatchRow],
         cursor: Option<&CursorState>,
     ) -> Option<Vec<PaneSurfacePatchRow>> {
+        self.patch_rows_with_drawn_cursor_in_color(rows, cursor, None)
+            .map(|(rows, _)| rows)
+    }
+
+    /// Patch rows with the drawn cursor moved to `cursor`, plus the drawn cell
+    /// to remember with [`Self::set_drawn_cursor`] once the patch is committed.
+    pub(crate) fn patch_rows_with_drawn_cursor_in_color(
+        &self,
+        rows: &[PaneSurfacePatchRow],
+        cursor: Option<&CursorState>,
+        color: Option<RgbColor>,
+    ) -> Option<(Vec<PaneSurfacePatchRow>, Option<DrawnCursorCell>)> {
         let frame = self.last_frame.as_ref()?;
         let mut rows = rows.to_vec();
         let previous = frame
@@ -201,11 +218,26 @@ impl BlitEncoder {
         let next = cursor
             .filter(|cursor| cursor.visible)
             .map(|cursor| clamp_cursor_position(frame, cursor.x, cursor.y));
+        // The cell under the previous drawn cursor, before it was drawn.
+        let remembered = self
+            .drawn_cursor
+            .as_ref()
+            .filter(|drawn| Some((drawn.x, drawn.y)) == previous);
+        let restyled = remembered.is_some_and(|drawn| drawn.color != color);
+        let undrawn_previous = |frame: &FrameData, x: u16, y: u16| -> Option<CellData> {
+            match remembered {
+                Some(drawn) => Some(drawn.original.clone()),
+                None => {
+                    let mut cell = frame.cells.get(frame_cell_index(frame, x, y)?)?.clone();
+                    cell.modifier ^= REVERSED_MODIFIER;
+                    Some(cell)
+                }
+            }
+        };
 
-        if let Some((x, y)) = previous.filter(|position| Some(*position) != next) {
+        if let Some((x, y)) = previous.filter(|position| Some(*position) != next || restyled) {
             if patch_cell_mut(&mut rows, x, y).is_none() {
-                let mut cell = frame.cells.get(frame_cell_index(frame, x, y)?)?.clone();
-                cell.modifier ^= REVERSED_MODIFIER;
+                let cell = undrawn_previous(frame, x, y)?;
                 rows.push(PaneSurfacePatchRow {
                     x,
                     y,
@@ -213,20 +245,47 @@ impl BlitEncoder {
                 });
             }
         }
+        let mut drawn = None;
         if let Some((x, y)) = next {
             if let Some(cell) = patch_cell_mut(&mut rows, x, y) {
-                cell.modifier ^= REVERSED_MODIFIER;
-            } else if previous != next {
-                let mut cell = frame.cells.get(frame_cell_index(frame, x, y)?)?.clone();
-                cell.modifier ^= REVERSED_MODIFIER;
-                rows.push(PaneSurfacePatchRow {
+                let original = cell.clone();
+                draw_cursor_cell(cell, color);
+                drawn = Some(DrawnCursorCell {
                     x,
                     y,
-                    cells: vec![cell],
+                    original,
+                    color,
+                });
+            } else {
+                // Rows pushed above for the previous cell already hold it undrawn.
+                let original = if previous == next {
+                    undrawn_previous(frame, x, y)?
+                } else {
+                    frame.cells.get(frame_cell_index(frame, x, y)?)?.clone()
+                };
+                if previous != next || restyled {
+                    let mut cell = original.clone();
+                    draw_cursor_cell(&mut cell, color);
+                    rows.push(PaneSurfacePatchRow {
+                        x,
+                        y,
+                        cells: vec![cell],
+                    });
+                }
+                drawn = Some(DrawnCursorCell {
+                    x,
+                    y,
+                    original,
+                    color,
                 });
             }
         }
-        Some(rows)
+        Some((rows, drawn))
+    }
+
+    /// Records the cell under the drawn cursor in the committed frame.
+    pub(crate) fn set_drawn_cursor(&mut self, drawn: Option<DrawnCursorCell>) {
+        self.drawn_cursor = drawn;
     }
 
     pub(crate) fn commit_patch(
@@ -254,17 +313,64 @@ impl BlitEncoder {
     }
 }
 
-pub(crate) fn frame_with_drawn_cursor(mut frame: FrameData) -> FrameData {
+#[cfg(test)]
+pub(crate) fn frame_with_drawn_cursor(frame: FrameData) -> FrameData {
+    frame_with_drawn_cursor_in_color(frame, None).0
+}
+
+/// Draws the cursor into the frame as cell content, plus the drawn cell to
+/// remember with [`BlitEncoder::set_drawn_cursor`] once the frame is committed.
+pub(crate) fn frame_with_drawn_cursor_in_color(
+    mut frame: FrameData,
+    color: Option<RgbColor>,
+) -> (FrameData, Option<DrawnCursorCell>) {
+    let mut drawn = None;
     if let Some(cursor) = frame.cursor.as_ref().filter(|cursor| cursor.visible) {
         let (x, y) = clamp_cursor_position(&frame, cursor.x, cursor.y);
         let idx = (y as usize)
             .saturating_mul(frame.width as usize)
             .saturating_add(x as usize);
         if let Some(cell) = frame.cells.get_mut(idx) {
-            cell.modifier ^= REVERSED_MODIFIER;
+            let original = cell.clone();
+            draw_cursor_cell(cell, color);
+            drawn = Some(DrawnCursorCell {
+                x,
+                y,
+                original,
+                color,
+            });
         }
     }
-    frame
+    (frame, drawn)
+}
+
+/// The cell under a drawn cursor, kept so the cursor can be undrawn exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DrawnCursorCell {
+    x: u16,
+    y: u16,
+    original: CellData,
+    color: Option<RgbColor>,
+}
+
+/// Draws a block cursor over the cell. Without a color it reverses the cell.
+/// With the pane's OSC 12 color, the block takes that color and the glyph the
+/// color the cell showed as its background, like a terminal's block cursor.
+fn draw_cursor_cell(cell: &mut CellData, color: Option<RgbColor>) {
+    let Some(color) = color else {
+        cell.modifier ^= REVERSED_MODIFIER;
+        return;
+    };
+    // Reverse video shows `fg` as the background, and a default `bg` slot
+    // still shows the terminal's default background as the glyph color.
+    let shown_background = if cell.modifier & REVERSED_MODIFIER == 0 {
+        cell.bg
+    } else {
+        cell.fg
+    };
+    cell.modifier |= REVERSED_MODIFIER;
+    cell.fg = crate::protocol::color_to_u32(ratatui::style::Color::Rgb(color.r, color.g, color.b));
+    cell.bg = shown_background;
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1993,6 +2099,104 @@ mod tests {
             .unwrap()
             .bytes
             .is_empty());
+    }
+
+    #[test]
+    fn drawn_cursor_takes_the_pane_cursor_color_like_a_block_cursor() {
+        let color = crate::terminal_theme::RgbColor {
+            r: 0x3c,
+            g: 0x38,
+            b: 0x36,
+        };
+        let packed = crate::protocol::color_to_u32(ratatui::style::Color::Rgb(0x3c, 0x38, 0x36));
+        let blue = crate::protocol::color_to_u32(ratatui::style::Color::Blue);
+        let mut frame = make_frame(
+            2,
+            1,
+            vec![make_cell("a", 0, 0, 0), make_cell("b", 0, blue, 0)],
+        );
+        frame.cursor = Some(CursorState {
+            x: 0,
+            y: 0,
+            visible: true,
+            shape: 0,
+        });
+
+        let (drawn, cell) = frame_with_drawn_cursor_in_color(frame.clone(), Some(color));
+        // Reverse video: the block shows the cursor color, the glyph the default background.
+        assert_eq!(drawn.cells[0].modifier, REVERSED_MODIFIER);
+        assert_eq!(drawn.cells[0].fg, packed);
+        assert_eq!(drawn.cells[0].bg, 0);
+        assert_eq!(cell.unwrap().original, frame.cells[0]);
+
+        frame.cursor.as_mut().unwrap().x = 1;
+        let (drawn, _) = frame_with_drawn_cursor_in_color(frame.clone(), Some(color));
+        assert_eq!(drawn.cells[1].fg, packed);
+        assert_eq!(
+            drawn.cells[1].bg, blue,
+            "glyph takes the cell's own background"
+        );
+    }
+
+    #[test]
+    fn colored_drawn_cursor_patches_restore_the_cell_and_follow_color_changes() {
+        let color = crate::terminal_theme::RgbColor {
+            r: 0xeb,
+            g: 0xdb,
+            b: 0xb2,
+        };
+        let mut previous = make_frame(
+            3,
+            1,
+            vec![
+                make_cell("a", 1, 2, 0),
+                make_cell("b", 3, 4, 0),
+                make_cell("c", 5, 6, 0),
+            ],
+        );
+        previous.cursor = Some(CursorState {
+            x: 0,
+            y: 0,
+            visible: true,
+            shape: 0,
+        });
+        let (previous_drawn, cell) =
+            frame_with_drawn_cursor_in_color(previous.clone(), Some(color));
+        let mut encoder = BlitEncoder::new();
+        let initial = encoder.encode_with_suppressed_visible_cursor(&previous_drawn, false);
+        encoder.commit(previous_drawn, initial);
+        encoder.set_drawn_cursor(cell);
+
+        // Move the cursor with no content change: the old cell comes back exactly.
+        let cursor = Some(CursorState {
+            x: 2,
+            y: 0,
+            visible: true,
+            shape: 0,
+        });
+        let (rows, cell) = encoder
+            .patch_rows_with_drawn_cursor_in_color(&[], cursor.as_ref(), Some(color))
+            .unwrap();
+        let mut expected = previous.clone();
+        expected.cursor = cursor.clone();
+        let (expected, _) = frame_with_drawn_cursor_in_color(expected, Some(color));
+        let patch = encoder.encode_patch(&rows, cursor.clone(), true).unwrap();
+        assert!(encoder.commit_patch(&rows, cursor.clone(), patch));
+        encoder.set_drawn_cursor(cell);
+        assert!(encoder.is_current(&expected));
+
+        // Same position, cursor color reset by the app: only the cursor cell changes.
+        let (rows, cell) = encoder
+            .patch_rows_with_drawn_cursor_in_color(&[], cursor.as_ref(), None)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let mut expected = previous;
+        expected.cursor = cursor.clone();
+        let expected = frame_with_drawn_cursor(expected);
+        let patch = encoder.encode_patch(&rows, cursor.clone(), true).unwrap();
+        assert!(encoder.commit_patch(&rows, cursor, patch));
+        encoder.set_drawn_cursor(cell);
+        assert!(encoder.is_current(&expected));
     }
 
     #[test]

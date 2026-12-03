@@ -2142,8 +2142,18 @@ async fn run_client_loop(
                                     .shell
                                     .as_ref()
                                     .is_some_and(|shell| shell.endpoint_is_active(&endpoint_id))
+                                    && shell_runtime::set_host_cursor_color(&mut state, color)
+                                    && state.draw_host_cursor
                                 {
-                                    shell_runtime::set_host_cursor_color(&mut state, color);
+                                    // The drawn cursor is cell content: redraw it in the new color.
+                                    let (width, height) = state.reported_size;
+                                    if let Some(frame) = state
+                                        .shell
+                                        .as_mut()
+                                        .and_then(|shell| shell.compose(width, height))
+                                    {
+                                        state.present_frame(frame);
+                                    }
                                 }
                                 continue;
                             }
