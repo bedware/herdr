@@ -3483,6 +3483,10 @@ impl PaneRuntime {
         self.terminal.mouse_reporting_enabled()
     }
 
+    pub fn cursor_color(&self) -> Option<crate::terminal_theme::RgbColor> {
+        self.terminal.cursor_color()
+    }
+
     pub fn sgr_pixel_mouse_enabled(&self) -> bool {
         self.terminal.sgr_pixel_mouse_enabled()
     }

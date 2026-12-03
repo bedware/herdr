@@ -40,6 +40,9 @@ pub(super) struct ClientState {
     /// Latest physical host theme observations, retained so an endpoint selected after the
     /// observation receives the same client-owned baseline.
     pub(super) host_theme_updates: Vec<crate::protocol::ClientHostThemeUpdate>,
+    /// Pane cursor color currently applied to the host cursor; `None` leaves
+    /// the host terminal's own cursor color.
+    pub(super) host_cursor_color: Option<crate::terminal_theme::RgbColor>,
     pub(super) direct_mouse_capture_preference: bool,
     pub(super) shell_mouse_capture_preference: bool,
     pub(super) direct_keyboard_protocol: crate::terminal_modes::DirectHostKeyboardState,
@@ -109,6 +112,7 @@ impl ClientState {
             endpoint_mouse_capture_requested: false,
             endpoint_sgr_pixels_requested: false,
             host_theme_updates: Vec::new(),
+            host_cursor_color: None,
             direct_mouse_capture_preference: false,
             shell_mouse_capture_preference: false,
             direct_keyboard_protocol: Default::default(),

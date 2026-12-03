@@ -331,6 +331,10 @@ impl TerminalRuntime {
         self.0.mouse_reporting_enabled()
     }
 
+    pub fn cursor_color(&self) -> Option<crate::terminal_theme::RgbColor> {
+        self.0.cursor_color()
+    }
+
     pub fn sgr_pixel_mouse_enabled(&self) -> bool {
         self.0.sgr_pixel_mouse_enabled()
     }

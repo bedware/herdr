@@ -179,6 +179,60 @@ impl HeadlessServer {
         }
     }
 
+    /// Sends each client shell the OSC 12 cursor color of the pane that owns
+    /// its host cursor, so the host draws that pane's cursor in the app's color.
+    pub(super) fn stream_host_cursor_color(&mut self) {
+        let requested = self
+            .clients
+            .iter()
+            .filter(|(_, client)| {
+                matches!(client.mode, ClientConnectionMode::ClientShell)
+                    && client.shell_surface_active
+            })
+            .map(|(&client_id, client)| {
+                let color = self
+                    .shell_focused_runtime(client_id)
+                    .and_then(|(runtime, _)| runtime.cursor_color());
+                (client_id, client.shell_cursor_color, color)
+            })
+            .filter(|&(_, sent, color)| sent != Some(color))
+            .collect::<Vec<_>>();
+
+        let mut broken_clients = Vec::new();
+        for (client_id, _, color) in requested {
+            let Some(client) = self.clients.get_mut(&client_id) else {
+                continue;
+            };
+            let Some(writer) = &client.writer else {
+                continue;
+            };
+            let serialized = match crate::protocol::endpoint::cursor_color_message(color)
+                .map_err(std::io::Error::other)
+                .and_then(|message| {
+                    Self::frame_server_message(&message).map_err(std::io::Error::other)
+                }) {
+                Ok(framed) => framed,
+                Err(err) => {
+                    warn!(err = %err, "failed to serialize cursor color for client");
+                    continue;
+                }
+            };
+            if writer.control.send(serialized).is_err() {
+                debug!(
+                    client_id,
+                    "client writer channel closed during cursor color update"
+                );
+                broken_clients.push(client_id);
+                continue;
+            }
+            client.shell_cursor_color = Some(color);
+        }
+
+        for client_id in broken_clients {
+            self.remove_client_and_resize_if_needed(client_id);
+        }
+    }
+
     pub(super) fn stream_direct_terminal_keyboard_mode(&mut self) {
         let shell_modes = self
             .clients

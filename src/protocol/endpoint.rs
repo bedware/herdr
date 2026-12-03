@@ -31,6 +31,47 @@ pub const AGENT_VIEW_PROJECTION_CAPABILITY: &str = "agent_view_projection";
 pub const AGENT_VIEW_PROJECTION_KIND: &str = "endpoint.agent-view.v1";
 pub const AGENT_COMPLETIONS_CAPABILITY: &str = "agent_completions";
 pub const AGENT_COMPLETIONS_KIND: &str = "endpoint.agent-completions.v1";
+pub const CURSOR_COLOR_CAPABILITY: &str = "cursor_color";
+pub const CURSOR_COLOR_KIND: &str = "endpoint.cursor-color.v1";
+
+/// Cursor color the app in the shell's focused pane set with OSC 12, as
+/// `#rrggbb`. `None` means the host terminal's own cursor color.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointCursorColor {
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+impl EndpointCursorColor {
+    pub fn new(color: Option<crate::terminal_theme::RgbColor>) -> Self {
+        Self {
+            color: color.map(|color| format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)),
+        }
+    }
+
+    /// The decoded color; a malformed value counts as no color.
+    pub fn rgb(&self) -> Option<crate::terminal_theme::RgbColor> {
+        let hex = self.color.as_deref()?.strip_prefix('#')?;
+        if hex.len() != 6 || !hex.is_ascii() {
+            return None;
+        }
+        let channel = |index: usize| u8::from_str_radix(&hex[index..index + 2], 16).ok();
+        Some(crate::terminal_theme::RgbColor {
+            r: channel(0)?,
+            g: channel(2)?,
+            b: channel(4)?,
+        })
+    }
+}
+
+pub fn cursor_color_message(
+    color: Option<crate::terminal_theme::RgbColor>,
+) -> serde_json::Result<ServerMessage> {
+    Ok(ServerMessage::EndpointControl {
+        kind: CURSOR_COLOR_KIND.into(),
+        data: serde_json::to_string(&EndpointCursorColor::new(color))?,
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointAgentCompletions {
@@ -174,6 +215,7 @@ impl EndpointServerWelcome {
                 HEALTH_CHECK_CAPABILITY.into(),
                 AGENT_VIEW_PROJECTION_CAPABILITY.into(),
                 AGENT_COMPLETIONS_CAPABILITY.into(),
+                CURSOR_COLOR_CAPABILITY.into(),
             ],
             error: None,
         }
@@ -385,8 +427,36 @@ mod tests {
                 HEALTH_CHECK_CAPABILITY.to_string(),
                 AGENT_VIEW_PROJECTION_CAPABILITY.to_string(),
                 AGENT_COMPLETIONS_CAPABILITY.to_string(),
+                CURSOR_COLOR_CAPABILITY.to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn cursor_color_control_round_trips_and_tolerates_bad_values() {
+        let color = crate::terminal_theme::RgbColor {
+            r: 0x3c,
+            g: 0x38,
+            b: 0x36,
+        };
+        let ServerMessage::EndpointControl { kind, data } =
+            cursor_color_message(Some(color)).unwrap()
+        else {
+            unreachable!();
+        };
+        assert_eq!(kind, CURSOR_COLOR_KIND);
+        assert_eq!(data, r##"{"color":"#3c3836"}"##);
+        let decoded: EndpointCursorColor = serde_json::from_str(&data).unwrap();
+        assert_eq!(decoded.rgb(), Some(color));
+
+        let reset: EndpointCursorColor = serde_json::from_str("{}").unwrap();
+        assert_eq!(reset.rgb(), None);
+        for bad in ["3c3836", "#3c38", "#zz3836", "#3c38364"] {
+            let value = EndpointCursorColor {
+                color: Some(bad.into()),
+            };
+            assert_eq!(value.rgb(), None, "{bad}");
+        }
     }
 
     #[test]

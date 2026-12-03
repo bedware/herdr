@@ -538,6 +538,7 @@ impl HeadlessServer {
             self.drain_client_config_reload_request();
             self.sync_immediate_pty_sources();
             self.stream_host_mouse_capture_mode();
+            self.stream_host_cursor_color();
             self.stream_direct_terminal_keyboard_mode();
 
             // 7. Render virtually and stream frames. Hidden-only PTY work keeps a
@@ -2356,8 +2357,10 @@ impl HeadlessServer {
                 client.host_mouse_capture_active = None;
                 client.host_sgr_pixels_active = None;
                 client.host_keyboard_report_all_active = None;
+                client.shell_cursor_color = None;
                 self.sent_window_title = None;
                 self.stream_host_mouse_capture_mode();
+                self.stream_host_cursor_color();
                 self.stream_direct_terminal_keyboard_mode();
                 self.sync_window_title();
                 self.send_to_client(

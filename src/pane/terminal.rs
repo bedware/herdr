@@ -449,6 +449,10 @@ impl PaneTerminal {
         self.ghostty.mouse_reporting_enabled()
     }
 
+    pub fn cursor_color(&self) -> Option<crate::terminal_theme::RgbColor> {
+        self.ghostty.cursor_color()
+    }
+
     pub fn modify_other_keys_level(&self) -> u8 {
         self.ghostty.modify_other_keys_level()
     }
@@ -1857,6 +1861,18 @@ impl GhosttyPaneTerminal {
         self.core
             .lock()
             .is_ok_and(|core| core.terminal.mouse_tracking_enabled().unwrap_or(false))
+    }
+
+    /// Cursor color the app in the pane set with OSC 12, if it set one and
+    /// has not reset it with OSC 112.
+    pub fn cursor_color(&self) -> Option<crate::terminal_theme::RgbColor> {
+        let core = self.core.lock().ok()?;
+        let color = core.terminal.effective_cursor_color().ok().flatten()?;
+        Some(crate::terminal_theme::RgbColor {
+            r: color.r,
+            g: color.g,
+            b: color.b,
+        })
     }
 
     /// libghostty tracks only level 2; like Ghostty, level 1 behaves as if the
@@ -7304,6 +7320,37 @@ mod tests {
             vec![Bytes::from_static(b"\x1b]12;rgb:1111/2222/3333\x1b\\")]
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn cursor_color_follows_osc_12_set_and_reset() {
+        let (tx, _rx) = mpsc::channel(4);
+        let terminal = crate::ghostty::Terminal::new(20, 5, 0).unwrap();
+        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
+        let pane_id = PaneId::from_raw(1);
+        // The host foreground answers cursor queries but is not a pane color.
+        pane.apply_host_terminal_theme(crate::terminal_theme::TerminalTheme {
+            foreground: Some(crate::terminal_theme::RgbColor {
+                r: 0x65,
+                g: 0x7b,
+                b: 0x83,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(pane.cursor_color(), None);
+
+        pane.process_pty_bytes(pane_id, 0, b"\x1b]12;#3c3836\x07", &tx);
+        assert_eq!(
+            pane.cursor_color(),
+            Some(crate::terminal_theme::RgbColor {
+                r: 0x3c,
+                g: 0x38,
+                b: 0x36,
+            })
+        );
+
+        pane.process_pty_bytes(pane_id, 0, b"\x1b]112\x07", &tx);
+        assert_eq!(pane.cursor_color(), None);
     }
 
     #[test]

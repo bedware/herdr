@@ -716,6 +716,7 @@ fn restore_terminal_state(
     }
 
     let restore_result = ratatui::try_restore();
+    let _ = crate::terminal_effects::reset_cursor_color_override(&mut io::stdout());
     let postlude_result =
         write_terminal_restore_postlude(&mut io::stdout(), reset_host_color_scheme_reports);
 

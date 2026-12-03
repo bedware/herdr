@@ -810,6 +810,8 @@ async fn two_headless_servers_drive_atomic_endpoint_handoff() {
                 break;
             }
             ServerMessage::WindowTitle { .. } => {}
+            ServerMessage::EndpointControl { kind, .. }
+                if kind == crate::protocol::endpoint::CURSOR_COLOR_KIND => {}
             other => panic!("unexpected presentation fence message: {other:?}"),
         }
     }
