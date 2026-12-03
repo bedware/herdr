@@ -830,6 +830,7 @@ impl HeadlessServer {
         } else {
             crate::kitty_graphics::HostCellSize::default()
         };
+        let host_terminal_state_known = client.host_terminal_state_known();
         let host_terminal_theme = client.host_terminal_theme;
         let host_terminal_appearance = client.host_terminal_appearance;
         let host_terminal_appearance_explicit = client.host_terminal_appearance_explicit;
@@ -845,11 +846,18 @@ impl HeadlessServer {
         if outer_terminal_focus == Some(true) {
             self.app.state.mark_active_tab_seen();
         }
-        self.app.set_host_terminal_state(
-            host_terminal_theme,
-            host_terminal_appearance,
-            host_terminal_appearance_explicit,
-        );
+        // A client that has just attached has not heard back from its host
+        // yet. Keep the last known host theme until it has: clearing it would
+        // drop the panes' appearance to unknown, so a switch that happened
+        // while no client was attached (dark before detach, light on attach)
+        // would no longer be announced to the apps in the panes.
+        if host_terminal_state_known {
+            self.app.set_host_terminal_state(
+                host_terminal_theme,
+                host_terminal_appearance,
+                host_terminal_appearance_explicit,
+            );
+        }
     }
 
     fn sync_visible_server_config_diagnostic(&mut self, uses_local_keybindings: bool) {
@@ -2267,7 +2275,10 @@ impl HeadlessServer {
                 if !client.update_host_theme(&update) {
                     return false;
                 }
-                if !client.shell_surface_active || self.foreground_client_id != Some(client_id) {
+                if !client.shell_surface_active
+                    || self.foreground_client_id != Some(client_id)
+                    || !client.host_terminal_state_known()
+                {
                     return false;
                 }
                 let changed = self.app.set_host_terminal_state(

@@ -424,6 +424,14 @@ impl ClientConnection {
         changed
     }
 
+    /// Whether this client has reported what identifies its host theme: the
+    /// default background or an explicit light/dark appearance. Until then its
+    /// empty defaults stand for replies still in flight, not a host without
+    /// colors, so they must not replace the theme panes already know.
+    pub(crate) fn host_terminal_state_known(&self) -> bool {
+        self.host_terminal_theme.background.is_some() || self.host_terminal_appearance.is_some()
+    }
+
     fn set_host_appearance(
         &mut self,
         appearance: Option<crate::terminal_theme::HostAppearance>,

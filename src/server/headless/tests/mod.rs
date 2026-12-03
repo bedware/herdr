@@ -4083,6 +4083,99 @@ async fn foreground_switch_coalesces_pending_appearance_before_releasing_colors(
     }
 }
 
+#[tokio::test]
+async fn reattach_after_host_theme_switch_announces_new_appearance_to_panes() {
+    use crate::terminal::{TerminalId, TerminalRuntime};
+    use crate::terminal_theme::{HostAppearance, RgbColor, TerminalTheme};
+
+    let dark = RgbColor {
+        r: 40,
+        g: 40,
+        b: 40,
+    };
+    let mut server = test_headless_server();
+    server.app.set_host_terminal_state(
+        TerminalTheme {
+            background: Some(dark),
+            ..Default::default()
+        },
+        Some(HostAppearance::Dark),
+        false,
+    );
+    let (runtime, mut rx) = TerminalRuntime::test_with_channel(80, 24);
+    runtime.apply_host_terminal_theme(server.app.state.host_terminal_theme);
+    runtime.apply_host_terminal_appearance(Some(HostAppearance::Dark));
+    runtime.test_process_pty_bytes(b"\x1b[?2031h");
+    let id = TerminalId::alloc();
+    server.app.terminal_runtimes.insert(id.clone(), runtime);
+
+    // The client that attaches after the host went light has not heard back
+    // from its terminal yet.
+    server.clients.insert(
+        2,
+        ClientConnection::new(
+            (80, 24),
+            crate::kitty_graphics::HostCellSize::default(),
+            2,
+            RenderEncoding::SemanticFrame,
+            None,
+        ),
+    );
+    server.foreground_client_id = Some(2);
+    server.sync_foreground_client_state();
+    assert_eq!(
+        server.app.state.host_terminal_appearance,
+        Some(HostAppearance::Dark),
+        "an unreported client must not clear the known host theme"
+    );
+    assert_eq!(server.app.state.host_terminal_theme.background, Some(dark));
+
+    // Its replies arrive palette first, then the default colors.
+    let light = protocol::ClientHostColor {
+        r: 251,
+        g: 241,
+        b: 199,
+    };
+    assert!(
+        !server.handle_server_event(ServerEvent::ClientShellHostTheme {
+            client_id: 2,
+            update: protocol::ClientHostThemeUpdate::PaletteColors(vec![(
+                0,
+                protocol::ClientHostColor {
+                    r: 251,
+                    g: 241,
+                    b: 199
+                }
+            )]),
+        })
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "a partial reply must not touch panes"
+    );
+    assert!(
+        server.handle_server_event(ServerEvent::ClientShellHostTheme {
+            client_id: 2,
+            update: protocol::ClientHostThemeUpdate::DefaultColor {
+                kind: protocol::ClientHostDefaultColorKind::Background,
+                color: light,
+            },
+        })
+    );
+    assert_eq!(rx.try_recv().unwrap(), b"\x1b[?997;2n"[..]);
+    assert_eq!(
+        server
+            .app
+            .terminal_runtimes
+            .get(&id)
+            .unwrap()
+            .test_process_pty_bytes(b"\x1b]11;?\x07"),
+        [bytes::Bytes::from_static(
+            b"\x1b]11;rgb:fbfb/f1f1/c7c7\x1b\\"
+        )]
+    );
+}
+
 #[test]
 fn pending_host_appearance_is_released_by_headless_deadline() {
     use crate::terminal_theme::{HostAppearance, RgbColor, TerminalTheme};
